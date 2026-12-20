@@ -1,0 +1,158 @@
+# Catatan: konfigurasi ini untuk lingkungan LOKAL / assessment (Airflow mode "standalone").
+# Untuk produksi, pakai executor terpisah (scheduler + webserver + worker) dan secret manager.
+
+x-airflow-env: &airflow-env
+  AIRFLOW__CORE__EXECUTOR: ${AIRFLOW__CORE__EXECUTOR:-LocalExecutor}
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY:?Isi AIRFLOW__CORE__FERNET_KEY di file .env}
+  AIRFLOW__CORE__LOAD_EXAMPLES: ${AIRFLOW__CORE__LOAD_EXAMPLES:-false}
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+  AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:?Isi AIRFLOW__WEBSERVER__SECRET_KEY di file .env}
+  # Metadata Airflow disimpan di database TERPISAH dari DWH.
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@postgres-airflow:5432/${AIRFLOW_DB_NAME:-airflow}
+  # Koneksi yang dipakai oleh DAG ETL.
+  SOURCE_DB_HOST: ${SOURCE_DB_HOST}
+  SOURCE_DB_PORT: ${SOURCE_DB_PORT}
+  SOURCE_DB_NAME: ${SOURCE_DB_NAME}
+  SOURCE_DB_USER: ${SOURCE_DB_USER}
+  SOURCE_DB_PASSWORD: ${SOURCE_DB_PASSWORD}
+  DWH_DB_HOST: ${DWH_DB_HOST}
+  DWH_DB_PORT: ${DWH_DB_PORT}
+  DWH_DB_NAME: ${DWH_DB_NAME}
+  DWH_DB_USER: ${DWH_DB_USER}
+  DWH_DB_PASSWORD: ${DWH_DB_PASSWORD}
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.10.3-python3.11
+  user: "${AIRFLOW_UID:-50000}:0"
+  environment: *airflow-env
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+
+services:
+  postgres-source:
+    image: postgres:16-alpine
+    container_name: lp_postgres_source
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SOURCE_DB_NAME}
+      POSTGRES_USER: ${SOURCE_DB_USER}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg_source_data:/var/lib/postgresql/data
+      - ./sql/source_init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-dwh:
+    image: postgres:16-alpine
+    container_name: lp_postgres_dwh
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DWH_DB_NAME}
+      POSTGRES_USER: ${DWH_DB_USER}
+      POSTGRES_PASSWORD: ${DWH_DB_PASSWORD}
+    ports:
+      - "5434:5432"
+    volumes:
+      - pg_dwh_data:/var/lib/postgresql/data
+      - ./sql/dwh_init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DWH_DB_USER} -d ${DWH_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Database khusus metadata Airflow (tidak dibuka ke host).
+  postgres-airflow:
+    image: postgres:16-alpine
+    container_name: lp_postgres_airflow
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${AIRFLOW_DB_NAME:-airflow}
+      POSTGRES_USER: ${AIRFLOW_DB_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+    volumes:
+      - pg_airflow_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_DB_USER:-airflow} -d ${AIRFLOW_DB_NAME:-airflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: lp_airflow_init
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+    entrypoint: /bin/bash
+    # User admin hanya dibuat jika belum ada, jadi aman dijalankan berulang kali
+    # dan error sungguhan tidak lagi tertelan oleh "|| true".
+    command:
+      - -c
+      - |
+        set -e
+        airflow db migrate
+        if ! airflow users list | grep -qw "${AIRFLOW_ADMIN_USER:-admin}"; then
+          airflow users create \
+            --username "${AIRFLOW_ADMIN_USER:-admin}" \
+            --password "${AIRFLOW_ADMIN_PASSWORD:-admin}" \
+            --firstname Admin --lastname DE \
+            --role Admin --email admin@example.com
+        fi
+
+  airflow-standalone:
+    <<: *airflow-common
+    container_name: lp_airflow_standalone
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres-source:
+        condition: service_healthy
+      postgres-dwh:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    command: standalone
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  vision-api:
+    build:
+      context: ./vision_api
+    container_name: lp_vision_api
+    restart: unless-stopped
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_VISION_MODEL: ${OPENAI_VISION_MODEL:-gpt-4o-mini}
+      BLUR_THRESHOLD: ${BLUR_THRESHOLD:-100}
+      ANALYSIS_MAX_SIDE: ${ANALYSIS_MAX_SIDE:-1280}
+      VISION_MAX_SIDE: ${VISION_MAX_SIDE:-1024}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-30}
+      MAX_IMAGES: ${MAX_IMAGES:-0}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  pg_source_data:
+  pg_dwh_data:
+  pg_airflow_data:
