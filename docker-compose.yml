@@ -1,12 +1,19 @@
-# Catatan: konfigurasi ini untuk lingkungan LOKAL / assessment (Airflow mode "standalone").
-# Untuk produksi, pakai executor terpisah (scheduler + webserver + worker) dan secret manager.
+# Konfigurasi lokal / assessment (scheduler & webserver terpisah untuk stabilitas UI di WSL2).
+# Untuk produksi, tambahkan worker terpisah / CeleryExecutor dan secret manager.
 
 x-airflow-env: &airflow-env
   AIRFLOW__CORE__EXECUTOR: ${AIRFLOW__CORE__EXECUTOR:-LocalExecutor}
   AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY:?Isi AIRFLOW__CORE__FERNET_KEY di file .env}
   AIRFLOW__CORE__LOAD_EXAMPLES: ${AIRFLOW__CORE__LOAD_EXAMPLES:-false}
   AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+  AIRFLOW__CORE__PARALLELISM: ${AIRFLOW__CORE__PARALLELISM:-4}
+  AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: ${AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG:-2}
   AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:?Isi AIRFLOW__WEBSERVER__SECRET_KEY di file .env}
+  AIRFLOW__WEBSERVER__WORKERS: ${AIRFLOW__WEBSERVER__WORKERS:-1}
+  AIRFLOW__WEBSERVER__WEB_SERVER_WORKER_TIMEOUT: ${AIRFLOW__WEBSERVER__WEB_SERVER_WORKER_TIMEOUT:-300}
+  AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT: ${AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT:-300}
+  AIRFLOW__FAB__UPDATE_FAB_PERMS: ${AIRFLOW__FAB__UPDATE_FAB_PERMS:-false}
+  AIRFLOW__SCHEDULER__PARSING_PROCESSES: ${AIRFLOW__SCHEDULER__PARSING_PROCESSES:-1}
   # Metadata Airflow disimpan di database TERPISAH dari DWH.
   AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@postgres-airflow:5432/${AIRFLOW_DB_NAME:-airflow}
   # Koneksi yang dipakai oleh DAG ETL.
@@ -99,6 +106,7 @@ services:
       - |
         set -e
         airflow db migrate
+        airflow sync-perm || true
         if ! airflow users list | grep -qw "${AIRFLOW_ADMIN_USER:-admin}"; then
           airflow users create \
             --username "${AIRFLOW_ADMIN_USER:-admin}" \
@@ -107,9 +115,9 @@ services:
             --role Admin --email admin@example.com
         fi
 
-  airflow-standalone:
+  airflow-webserver:
     <<: *airflow-common
-    container_name: lp_airflow_standalone
+    container_name: lp_airflow_webserver
     restart: unless-stopped
     depends_on:
       airflow-init:
@@ -120,13 +128,26 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
-    command: standalone
+    command: webserver
     healthcheck:
       test: ["CMD-SHELL", "curl --fail http://localhost:8080/health || exit 1"]
-      interval: 30s
+      interval: 20s
       timeout: 10s
-      retries: 5
-      start_period: 90s
+      retries: 8
+      start_period: 300s
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: lp_airflow_scheduler
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres-source:
+        condition: service_healthy
+      postgres-dwh:
+        condition: service_healthy
+    command: scheduler
 
   vision-api:
     build:
