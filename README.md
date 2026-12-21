@@ -45,10 +45,10 @@ cd D:\lion-parcel-de-assessment
 Copy-Item .env.example .env
 ```
 
-# Isi variabel berikut di .env (jangan pernah di-commit ke Git):
-# - AIRFLOW__CORE__FERNET_KEY
-# - AIRFLOW__WEBSERVER__SECRET_KEY
-# - OPENAI_API_KEY
+## Isi variabel berikut di .env (jangan pernah di-commit ke Git):
+- AIRFLOW__CORE__FERNET_KEY
+- AIRFLOW__WEBSERVER__SECRET_KEY
+- OPENAI_API_KEY
 
 ---
 
