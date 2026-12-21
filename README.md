@@ -132,6 +132,20 @@ docker run --rm `
     ```powershell
     docker compose exec postgres-dwh psql -U dwh_user -d retail_dwh -c "SELECT * FROM dw.etl_watermark; SELECT COUNT(*) AS total_audit_deleted FROM audit.soft_delete_log;"
     ```
+- Tampilkan isi tabel langsung di terminal:
+  ```powershell
+  # Source (public.transactions)
+  docker exec -it lp_postgres_source psql -U de_user -d retail_source -P pager=off -c "SELECT * FROM public.transactions LIMIT 20;"
+
+  # DWH (dw.dim_fact_transactions)
+  docker exec -it lp_postgres_dwh psql -U dwh_user -d retail_dwh -P pager=off -c "SELECT * FROM dw.dim_fact_transactions LIMIT 20;"
+
+  # Audit soft delete (audit.soft_delete_log)
+  docker exec -it lp_postgres_dwh psql -U dwh_user -d retail_dwh -P pager=off -c "SELECT * FROM audit.soft_delete_log ORDER BY 1 DESC LIMIT 20;"
+
+  # Watermark ETL (dw.etl_watermark)
+  docker exec -it lp_postgres_dwh psql -U dwh_user -d retail_dwh -P pager=off -c "SELECT * FROM dw.etl_watermark;"
+  ```
 
 ### Program 2 — Vision API & Batch Summary (`vision-api`)
 - Contoh request `POST /detect-blur`:
