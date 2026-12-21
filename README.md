@@ -124,9 +124,9 @@ docker run --rm `
   SELECT COUNT(*) AS total_audit_deleted FROM audit.soft_delete_log;
   ```
 - Verifikasi langsung via docker compose exec (tanpa perlu install psql di host):
-  # Source (retail_source)
+  - Source (retail_source)
   ```docker compose exec postgres-source psql -U de_user -d retail_source -c "SELECT COUNT(*) AS total_rows, COUNT(*) FILTER (WHERE deleted_at IS NOT NULL) AS soft_deleted_rows FROM public.transactions;"```
-  # DWH (retail_dwh)
+  - DWH (retail_dwh)
   ```docker compose exec postgres-dwh psql -U dwh_user -d retail_dwh -c "SELECT * FROM dw.etl_watermark; SELECT COUNT(*) AS total_audit_deleted FROM audit.soft_delete_log;"```
 
 ### Program 2 — Vision API & Batch Summary (`vision-api`)
