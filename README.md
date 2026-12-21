@@ -12,12 +12,12 @@ Seluruh kode (Nomor 1 dan Nomor 2) sudah di-dockerize, menggunakan *volume mount
 
 | Service | Container / Compose Service | Port Host | Volume Mount (Persistensi Lokal) | Deskripsi |
 | :--- | :--- | :--- | :--- | :--- |
-| PostgreSQL Source | `lp_postgres_source` (`postgres-source`) | `5433` | Named/bind volume source DB | Database transaksi sumber (`public.transactions`) |
-| PostgreSQL DWH | `lp_postgres_dwh` (`postgres-dwh`) | `5434` | Named/bind volume DWH DB | Data warehouse (`dw`) & audit log (`audit`) |
-| PostgreSQL Airflow | `lp_postgres_airflow` (`postgres-airflow`) | internal | Named/bind volume metadata DB | Metadata database Apache Airflow |
-| Airflow Init | `airflow-init` | internal | Mount `./airflow`, `./sql`, `./etl` | Inisialisasi metadata DB & akun `admin` |
-| Airflow Webserver | `lp_airflow_webserver` (`airflow-webserver`) | `8080` | Mount `./airflow`, `./sql`, `./etl` | UI Airflow untuk mengelola & memicu DAG |
-| Airflow Scheduler | `lp_airflow_scheduler` (`airflow-scheduler`) | internal | Mount `./airflow`, `./sql`, `./etl` | Penjadwalan & eksekusi DAG `retail_transactions_etl` |
+| PostgreSQL Source | `lp_postgres_source` (`postgres-source`) | `5433` | `pg_source_data` + `./sql/source_init.sql:ro` | Database transaksi sumber (`public.transactions`) |
+| PostgreSQL DWH | `lp_postgres_dwh` (`postgres-dwh`) | `5434` | `pg_dwh_data` + `./sql/dwh_init.sql:ro` | Data warehouse (`dw`) & audit log (`audit`) |
+| PostgreSQL Airflow | `lp_postgres_airflow` (`postgres-airflow`) | internal | `pg_airflow_data` | Metadata database Apache Airflow |
+| Airflow Init | `lp_airflow_init` (`airflow-init`) | internal | `./airflow/dags`, `./airflow/logs` | Inisialisasi metadata DB & akun `admin` |
+| Airflow Webserver | `lp_airflow_webserver` (`airflow-webserver`) | `8080` | `./airflow/dags`, `./airflow/logs` | UI Airflow untuk mengelola & memicu DAG |
+| Airflow Scheduler | `lp_airflow_scheduler` (`airflow-scheduler`) | internal | `./airflow/dags`, `./airflow/logs` | Penjadwalan & eksekusi DAG `retail_transactions_etl` |
 | Vision API (FastAPI) | `lp_vision_api` (`vision-api`) | `8000` | `./data:/app/data` | Endpoint `/health`, `/detect-blur`, dan `batch_summary.py` |
 
 > Hasil evaluasi gambar (`data/image_dataset_summary.csv`) tidak dimuat ke tabel transaksi PostgreSQL DWH; kedua track berjalan terpisah di dalam satu stack.
@@ -45,10 +45,10 @@ cd D:\lion-parcel-de-assessment
 Copy-Item .env.example .env
 ```
 
-Isi variabel berikut di `.env` (jangan pernah di-commit ke Git):
-- `AIRFLOW__CORE__FERNET_KEY`
-- `AIRFLOW__WEBSERVER__SECRET_KEY`
-- `OPENAI_API_KEY`
+# Isi variabel berikut di .env (jangan pernah di-commit ke Git):
+# - AIRFLOW__CORE__FERNET_KEY
+# - AIRFLOW__WEBSERVER__SECRET_KEY
+# - OPENAI_API_KEY
 
 ---
 
@@ -94,13 +94,12 @@ Jika menjalankan secara terpisah di luar Compose, pastikan PostgreSQL (`source`,
 ```powershell
 docker run --rm `
   --env-file .env `
-  -v "D:\lion-parcel-de-assessment\airflow:/opt/airflow/dags_src" `
-  -v "D:\lion-parcel-de-assessment\etl:/opt/airflow/etl" `
-  -v "D:\lion-parcel-de-assessment\sql:/opt/airflow/sql" `
-  apache/airflow:2.9.3 `
+  -v "D:\lion-parcel-de-assessment\airflow\dags:/opt/airflow/dags" `
+  -v "D:\lion-parcel-de-assessment\airflow\logs:/opt/airflow/logs" `
+  apache/airflow:2.10.3-python3.11 `
   airflow --help
 ```
-*(Untuk operasional penuh scheduler, webserver, dan database PostgreSQL, gunakan `docker compose up -d` agar dependensi jaringan dan `airflow-init` terkelola otomatis.)*
+*(Untuk operasional penuh scheduler, webserver, dan database PostgreSQL, gunakan `docker compose up -d` agar dependensi jaringan dan `lp_airflow_init` terkelola otomatis.)*
 
 ---
 
